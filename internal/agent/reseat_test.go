@@ -283,3 +283,71 @@ func TestReseatKeepsAFoundGroupWithAProviderOff(t *testing.T) {
 		t.Errorf("claude model on again: %q", got)
 	}
 }
+
+func TestReseatKeepsOtherProviders(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		makeAgent   func(string) *Agent
+		own, config string
+	}{
+		{"mothx", mothx, "local/mine", `{"defaultProvider":"local","defaultModel":"mine","providers":{"local":{"models":[{"id":"mine"}]}}}`},
+		{"kimi", kimi, "local/mine", "default_model = \"local/mine\"\n[models.\"local/mine\"]\nprovider = \"local\"\nmodel = \"mine\"\n"},
+		{"minimax-code", miniMax, "mine", "defaultModel: mine\ndefaultModelVariant: thinking\n"},
+		{"codebuddy", codebuddy, "mine", `{"model":"mine"}`},
+	} {
+		for _, start := range []string{"empty", "own"} {
+			t.Run(tc.name+"/"+start, func(t *testing.T) {
+				home := reseatHome(t)
+				a := tc.makeAgent(home)
+				path := a.Path
+				if a.ID == "codebuddy" {
+					path = filepath.Join(a.Dir, "settings.json")
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				var want string
+				if start == "own" {
+					if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					want = tc.own
+				}
+				pick := a.Apply
+				if start == "own" {
+					pick = a.Pick
+				}
+				if err := pick("model", "magpie/cop/only-here"); err != nil {
+					t.Fatal(err)
+				}
+				if !a.Wired() || !a.Joined() {
+					t.Fatal("not connected before removal")
+				}
+				moves, err := Reseat(func() error { return provider.Delete("cop") })
+				if err != nil || len(moves) != 1 || moves[0].Error != "" || moves[0].To != "" {
+					t.Fatalf("moves %+v, error %v", moves, err)
+				}
+				SyncCatalog()
+				if !a.Joined() || !a.Wired() {
+					t.Fatal("lost magpie after removing one provider")
+				}
+				if got := a.Field("model").Get(); got != want {
+					t.Errorf("default %q, want %q", got, want)
+				}
+				b, err := os.ReadFile(a.Path)
+				if err != nil || !strings.Contains(string(b), "gpt-5") || strings.Contains(string(b), "only-here") {
+					t.Errorf("wrong models: %s, %v", b, err)
+				}
+				if start == "own" && a.ID == "minimax-code" && !strings.Contains(string(b), "thinking") {
+					t.Error("lost default variant")
+				}
+				if err := a.Disconnect(); err != nil {
+					t.Fatal(err)
+				}
+				if a.Joined() || a.Wired() || a.Field("model").Get() != want {
+					t.Error("explicit disconnect should keep the user's default alone")
+				}
+			})
+		}
+	}
+}

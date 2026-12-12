@@ -53,6 +53,7 @@ func mothxIn(at place) *Agent {
 	path := filepath.Join(dir, "settings.json")
 	get := func(k string) (string, bool) { return edit.GetJSON(path, k) }
 	set := func(kvs ...edit.KV) error { return edit.SetJSON(path, kvs...) }
+	prev := at.key("mothx.default.")
 	pair := pairSet(set, "defaultProvider", "defaultModel")
 	onMagpie := func() bool { p, _ := get("defaultProvider"); return p == magpieID }
 	joined := func() bool { _, ok := get("providers." + magpieID); return ok }
@@ -112,6 +113,28 @@ func mothxIn(at place) *Agent {
 				// defaultProvider and defaultModel, as one provider/model
 				Key: "model", Label: "model",
 				Get: pairGet(get, "defaultProvider", "defaultModel"),
+				Unpick: func() error {
+					if !onMagpie() {
+						return nil
+					}
+					saved := stashShared()
+					if err := edit.Atomically(func() error {
+						for _, k := range []string{"defaultProvider", "defaultModel"} {
+							if v := saved[prev+k]; v != "" {
+								if err := set(edit.KV{Path: k, Value: v}); err != nil {
+									return err
+								}
+							} else if err := edit.DelJSON(path, k); err != nil {
+								return err
+							}
+						}
+						return nil
+					}, path); err != nil {
+						return err
+					}
+					forget(prev+"defaultProvider", prev+"defaultModel")
+					return nil
+				},
 				Set: func(v string) error {
 					if v == "" {
 						if onMagpie() {
@@ -123,6 +146,11 @@ func mothxIn(at place) *Agent {
 					}
 					// a model of magpie's: its provider block goes in beside the pick
 					if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
+						if !onMagpie() {
+							p, _ := get("defaultProvider")
+							m, _ := get("defaultModel")
+							stash(map[string]string{prev + "defaultProvider": p, prev + "defaultModel": m})
+						}
 						if _, has := get("providers." + magpieID); !has {
 							if !onMagpie() {
 								before.take()

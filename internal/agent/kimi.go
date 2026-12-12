@@ -319,6 +319,22 @@ func kimiIn(at place) *Agent {
 		t, err := kimiModelTableForKey(path, k)
 		return err == nil && t != nil
 	}
+	unpick := func() error {
+		cur, was := get(), unstashPeek(key)
+		var v string
+		if usesMagpie(cur) {
+			if was != "" && !usesMagpie(was) && ownModel(was) {
+				v = was
+			}
+		} else if ownModel(cur) {
+			v = cur
+		}
+		if err := setDefault(v); err != nil {
+			return err
+		}
+		forget(key)
+		return nil
+	}
 	// joined: magpie's provider is in the config, whichever model the
 	// sessions start on. Kimi Code's /model lists the user's own models
 	// beside magpie's, so a lead of their own (kimi-code/k3.1-pro), picked
@@ -384,7 +400,8 @@ func kimiIn(at place) *Agent {
 		},
 		Fields: append([]Field{{
 			Key: "model", Label: "model",
-			Get: get,
+			Get:    get,
+			Unpick: unpick,
 			Set: func(v string) error {
 				cur := get()
 				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
@@ -402,17 +419,7 @@ func kimiIn(at place) *Agent {
 					return setDefault(v)
 				}
 				// Default: Kimi Code as installed, magpie out
-				was := unstash(key)
-				if usesMagpie(cur) {
-					// back to the default the user had, if Kimi still has it
-					if was != "" && !usesMagpie(was) && ownModel(was) {
-						v = was
-					}
-				} else if ownModel(cur) {
-					// on a lead of the user's own (Disconnect too): it stays
-					v = cur
-				}
-				if err := setDefault(v); err != nil {
+				if err := unpick(); err != nil {
 					return err
 				}
 				return dropMagpie()

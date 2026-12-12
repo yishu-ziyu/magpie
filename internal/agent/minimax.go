@@ -184,6 +184,19 @@ func miniMaxAt(at place, dir string) *Agent {
 		},
 		Fields: []Field{{
 			Key: "model", Label: "model",
+			Unpick: func() error {
+				if !onMagpie() {
+					return nil
+				}
+				saved := stashShared()
+				if err := edit.Atomically(func() error {
+					return setDefault(saved[key+"defaultModel"], saved[key+"defaultModelVariant"])
+				}, path); err != nil {
+					return err
+				}
+				forget(key+"defaultModel", key+"defaultModelVariant")
+				return nil
+			},
 			Get: func() string {
 				v := get("defaultModel")
 				if ref, ok := strings.CutPrefix(v, mcodeProvider+"/"); ok {

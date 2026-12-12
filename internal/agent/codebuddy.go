@@ -95,6 +95,7 @@ func codebuddyIn(at place) *Agent {
 		return v
 	}
 	settings := filepath.Join(dir, "settings.json")
+	previous := "codebuddy:" + settings + ":model"
 	model := func() string { v, _ := edit.GetJSON(settings, "model"); return v }
 	// ours is whether id is one of magpie's models in models.json, by its
 	// id there or as CodeBuddy's /model saves it (codebuddyLocal)
@@ -149,8 +150,26 @@ func codebuddyIn(at place) *Agent {
 				}
 				return m
 			},
+			Unpick: func() error {
+				if !ours(model()) {
+					return nil
+				}
+				var err error
+				if v := unstashPeek(previous); v != "" {
+					err = edit.SetJSON(settings, edit.KV{Path: "model", Value: v})
+				} else {
+					err = edit.DelJSON(settings, "model")
+				}
+				if err == nil {
+					forget(previous)
+				}
+				return err
+			},
 			Set: func(v string) error {
 				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
+					if cur := model(); !ours(cur) {
+						stash(map[string]string{previous: cur})
+					}
 					if err := write(true); err != nil {
 						return err
 					}
