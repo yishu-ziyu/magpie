@@ -6300,6 +6300,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				continue
 			}
 		}
+		// Copilot can reject a previous connection's reasoning as a 401.
+		// Retry this route once, keeping the checkpoint and tool history.
+		if resealed == 0 && from == provider.Responses && !hw.passing && hw.code() == http.StatusUnauthorized &&
+			c.p.Account != nil && c.p.Account.Agent == "copilot" &&
+			bytes.Contains(hw.errBody(), []byte("input item does not belong to this connection")) {
+			if b, ok := withoutConnectionReasoning(body); ok {
+				resealed = 3
+				refused(stuck, c.vendor(), attemptBody, b)
+				body = b
+				try.Fail = failForeign
+				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+				i--
+				continue
+			}
+		}
 		if resealed == 0 && from == provider.Responses && !hw.passing && hw.code() >= 400 && foreignReasoning.Match(hw.errBody()) {
 			// a conversation back on an account it was on before carries
 			// what that one sealed itself beside another's: asked again

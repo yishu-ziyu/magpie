@@ -1847,6 +1847,28 @@ func refuseOthers(key, who string, sent []byte) (any, all bool) {
 	return len(ss) > 0, len(ss) == len(out)
 }
 
+// withoutConnectionReasoning removes only sealed reasoning items. A
+// connection refusal alone says nothing about other kinds of input.
+func withoutConnectionReasoning(body []byte) ([]byte, bool) {
+	var q map[string]json.RawMessage
+	if decodeJSONView(body, &q) != nil {
+		return nil, false
+	}
+	items, ok := inputList(q["input"])
+	if !ok {
+		return nil, false
+	}
+	kept := slices.DeleteFunc(items, func(it json.RawMessage) bool {
+		var item sealedItem
+		return decodeJSONView(it, &item) == nil && item.Type == "reasoning" && item.Enc != ""
+	})
+	if len(kept) == len(items) {
+		return nil, false
+	}
+	b, err := turnBody(q, kept)
+	return b, err == nil
+}
+
 // withoutSeals takes out of a Responses request's input what is sealed,
 // but a compaction, for one that can't read what another account sealed:
 // the sealed reasoning, the model's private notes to itself, the sealed
